@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="cs" class="dark">
+<html lang="cs">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -154,12 +154,8 @@
             </div>
             <h2 class="text-xl font-bold">Všechny otázky</h2>
             <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Projdi si kompletní sadu otázek bez časového limitu. Ideální pro důkladné studium, čtení vysvětlení a ověřování znalostí.
+              Projdi si kompletní sadu otázek bez časového limitu. Pořadí otázek i odpovědí se při každém spuštění náhodně promíchá.
             </p>
-            <label class="flex items-center gap-2 pt-2 text-xs sm:text-sm text-slate-600 dark:text-slate-300 cursor-pointer select-none">
-              <input type="checkbox" id="shuffle-all-checkbox" class="rounded border-slate-400 text-cisco-blue focus:ring-cisco-blue w-4 h-4" />
-              <span>Náhodně zamíchat pořadí otázek</span>
-            </label>
           </div>
           <button onclick="startAllQuestionsMode()" class="mt-6 w-full py-3 px-4 rounded-xl bg-cisco-blue hover:bg-cisco-dark text-white font-semibold text-sm shadow-sm transition cursor-pointer">
             Spustit všechny otázky
@@ -174,7 +170,7 @@
             </div>
             <h2 class="text-xl font-bold">Procvičování po kapitolách</h2>
             <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Vyber si konkrétní modul nebo téma z osnovy CCNA 1 (Moduly 1 až 17) a zaměř se na slabší místa (např. Subnetting, IPv6, ARP, Transport Layer).
+              Vyber si konkrétní modul nebo více kapitol z osnovy CCNA 1 (Moduly 1 až 17). Otázky i odpovědi se při spuštění vždy náhodně promíchají.
             </p>
           </div>
           <a href="#chapters-section" class="mt-6 block text-center w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm shadow-sm transition">
@@ -193,7 +189,7 @@
             </div>
             <h2 class="text-xl font-bold">Zkouška nanečisto (Naostro)</h2>
             <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-              Náhodný výběr <strong>60 otázek</strong> z celé databáze s přísným časovým limitem <strong>75 minut</strong>. Po vypršení času se test automaticky ukončí a vyhodnotí.
+              Náhodný výběr <strong>60 otázek</strong> z celé databáze s promíchanými odpověďmi a časovým limitem <strong>75 minut</strong>. Po vypršení času se test automaticky ukončí.
             </p>
           </div>
           <button onclick="startMockExamMode()" class="mt-6 w-full py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-600 text-slate-950 font-bold text-sm shadow-sm transition cursor-pointer">
@@ -226,7 +222,7 @@
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-4">
           <div>
             <h2 class="text-xl font-bold">Moduly a kapitoly CCNA 1 v7.00 (Topics 1–17)</h2>
-            <p class="text-sm text-slate-500 dark:text-slate-400">Kliknutím na kapitolu spustíš procvičování otázek z daného tématu.</p>
+            <p class="text-sm text-slate-500 dark:text-slate-400">Kliknutím na kapitolu spustíš procvičování (pořadí otázek i odpovědí se vždy náhodně promíchá).</p>
           </div>
           <div class="flex items-center gap-2">
             <button onclick="startMultiChapterMode()" id="btn-start-selected-chapters" class="hidden px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-semibold shadow-sm transition cursor-pointer">
@@ -2246,6 +2242,7 @@
     let state = {
       mode: null, // 'all' | 'chapter' | 'mock' | 'study'
       modeTitle: '',
+      retryChapters: null,
       activeQuestions: [],
       currentIndex: 0,
       userAnswers: {},   // { qId: [selectedIndices] nebo { pairIdx: selectedRightString } }
@@ -2319,7 +2316,7 @@
     }
 
     // =========================================================================
-    // SPUŠTĚNÍ JEDNOTLIVÝCH REŽIMŮ
+    // MÍCHÁNÍ OTÁZEK A ODPOVĚDÍ PRO KAŽDÝ TEST
     // =========================================================================
     function shuffleArray(arr) {
       const copy = [...arr];
@@ -2330,28 +2327,71 @@
       return copy;
     }
 
+    function shuffleQuestionAnswers(q) {
+      const cloned = {
+        ...q,
+        extraChoices: q.extraChoices ? [...q.extraChoices] : []
+      };
+
+      if (q.type === 'single' || q.type === 'multiple') {
+        const indexedOptions = q.options.map((text, idx) => ({
+          text,
+          isCorrect: q.correct.includes(idx)
+        }));
+        const shuffledOptions = shuffleArray(indexedOptions);
+        cloned.options = shuffledOptions.map(item => item.text);
+        cloned.correct = shuffledOptions
+          .map((item, newIdx) => (item.isCorrect ? newIdx : -1))
+          .filter(idx => idx !== -1);
+      } else if (q.type === 'matching') {
+        cloned.pairs = shuffleArray(q.pairs.map(pair => ({ ...pair })));
+        cloned.choiceOrder = shuffleArray(
+          Array.from(new Set([
+            ...cloned.pairs.map(p => p.right),
+            ...cloned.extraChoices
+          ]))
+        );
+      }
+
+      return cloned;
+    }
+
+    function prepareTestQuestions(questionList, limit = null) {
+      const shuffledPool = shuffleArray(questionList);
+      const selected = typeof limit === 'number' ? shuffledPool.slice(0, Math.min(limit, shuffledPool.length)) : shuffledPool;
+      return selected.map(shuffleQuestionAnswers);
+    }
+
+    // =========================================================================
+    // SPUŠTĚNÍ JEDNOTLIVÝCH REŽIMŮ
+    // =========================================================================
     function startAllQuestionsMode() {
-      const shouldShuffle = document.getElementById('shuffle-all-checkbox').checked;
-      const pool = shouldShuffle ? shuffleArray(QUESTIONS) : [...QUESTIONS];
-      launchQuiz('all', 'Všechny otázky', pool, false);
+      state.retryChapters = null;
+      const prepared = prepareTestQuestions(QUESTIONS);
+      launchQuiz('all', 'Všechny otázky', prepared, false);
     }
 
     function startSingleChapter(ch) {
+      state.retryChapters = [ch];
       const pool = QUESTIONS.filter(q => q.chapter === ch);
-      launchQuiz('chapter', CHAPTER_NAMES[ch], pool, false);
+      const prepared = prepareTestQuestions(pool);
+      launchQuiz('chapter', CHAPTER_NAMES[ch], prepared, false);
     }
 
     function startMultiChapterMode() {
       if (state.selectedChapters.size === 0) return;
+      const chapters = Array.from(state.selectedChapters).sort((a, b) => a - b);
+      state.retryChapters = chapters;
       const pool = QUESTIONS.filter(q => state.selectedChapters.has(q.chapter));
-      const label = `Vybrané kapitoly (${Array.from(state.selectedChapters).sort((a,b)=>a-b).join(', ')})`;
-      launchQuiz('chapter', label, pool, false);
+      const label = `Vybrané kapitoly (${chapters.join(', ')})`;
+      const prepared = prepareTestQuestions(pool);
+      launchQuiz('chapter', label, prepared, false);
     }
 
     function startMockExamMode() {
-      const shuffled = shuffleArray(QUESTIONS);
-      const selected60 = shuffled.slice(0, Math.min(60, shuffled.length));
-      launchQuiz('mock', 'Zkouška nanečisto (Naostro)', selected60, true);
+      state.retryChapters = null;
+      const prepared = prepareTestQuestions(QUESTIONS, 60);
+      launchQuiz('mock', 'Zkouška nanečisto (Naostro)', prepared, true);
     }
 
     // =========================================================================
@@ -2665,10 +2705,10 @@
 
       } else if (q.type === 'matching') {
         const userMap = state.userAnswers[q.id] || {};
-        const allChoices = Array.from(new Set([
+        const allChoices = q.choiceOrder || Array.from(new Set([
           ...q.pairs.map(p => p.right),
           ...(q.extraChoices || [])
-        ])).sort((a, b) => a.localeCompare(b));
+        ]));
 
         q.pairs.forEach((pair, pIdx) => {
           const chosenVal = userMap[pIdx] || '';
@@ -2988,9 +3028,18 @@
     }
 
     function retryCurrentMode() {
-      if (state.mode === 'all') startAllQuestionsMode();
-      else if (state.mode === 'mock') startMockExamMode();
-      else launchQuiz('chapter', state.modeTitle, shuffleArray(state.activeQuestions), false);
+      if (state.mode === 'all') {
+        startAllQuestionsMode();
+      } else if (state.mode === 'mock') {
+        startMockExamMode();
+      } else if (state.mode === 'chapter' && Array.isArray(state.retryChapters)) {
+        const pool = QUESTIONS.filter(q => state.retryChapters.includes(q.chapter));
+        launchQuiz('chapter', state.modeTitle, prepareTestQuestions(pool), false);
+      } else {
+        const ids = new Set(state.activeQuestions.map(q => q.id));
+        const pool = QUESTIONS.filter(q => ids.has(q.id));
+        launchQuiz('chapter', state.modeTitle, prepareTestQuestions(pool), false);
+      }
     }
 
     // =========================================================================
